@@ -1,0 +1,622 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>PDF Viewer — Coordinate Tracker</title>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+      background: #0f1117;
+      color: #e2e8f0;
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+    }
+
+    /* ── Sticky wrapper (header + info bar both freeze on scroll) ── */
+    #stickyTop {
+      position: sticky;
+      top: 0;
+      z-index: 100;
+      box-shadow: 0 2px 20px rgba(0,0,0,.55);
+    }
+
+    /* ── Top bar ── */
+    header {
+      background: #1a1d27;
+      border-bottom: 1px solid #2d3148;
+      padding: 12px 24px;
+      display: flex;
+      align-items: center;
+      gap: 16px;
+      flex-wrap: wrap;
+    }
+
+    header h1 {
+      font-size: 15px;
+      font-weight: 600;
+      color: #a78bfa;
+      white-space: nowrap;
+      letter-spacing: .02em;
+    }
+
+    .input-group {
+      display: flex;
+      flex: 1;
+      gap: 8px;
+      min-width: 260px;
+    }
+
+    #pdfUrl {
+      flex: 1;
+      background: #0f1117;
+      border: 1px solid #3a3f5c;
+      border-radius: 8px;
+      color: #e2e8f0;
+      padding: 7px 14px;
+      font-size: 13px;
+      outline: none;
+      transition: border-color .2s;
+    }
+    #pdfUrl:focus { border-color: #7c3aed; }
+    #pdfUrl::placeholder { color: #4a5078; }
+
+    #loadBtn {
+      background: #7c3aed;
+      color: #fff;
+      border: none;
+      border-radius: 8px;
+      padding: 7px 18px;
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: background .2s, transform .1s;
+      white-space: nowrap;
+    }
+    #loadBtn:hover { background: #6d28d9; }
+    #loadBtn:active { transform: scale(.97); }
+    #loadBtn:disabled { background: #3a3f5c; cursor: not-allowed; }
+
+    #fileBtn {
+      background: #1e293b;
+      color: #94a3b8;
+      border: 1px solid #3a3f5c;
+      border-radius: 8px;
+      padding: 7px 14px;
+      font-size: 13px;
+      font-weight: 500;
+      cursor: pointer;
+      transition: background .2s, border-color .2s, color .2s;
+      white-space: nowrap;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+    #fileBtn:hover { background: #273449; border-color: #7c3aed; color: #e2e8f0; }
+    #fileBtn:disabled { opacity: .45; cursor: not-allowed; }
+    #fileInput { display: none; }
+
+    .or-divider {
+      color: #3a3f5c;
+      font-size: 12px;
+      white-space: nowrap;
+      user-select: none;
+    }
+
+    /* ── Info bar (coordinates + paper size, always visible) ── */
+    #infoBar {
+      background: #13161f;
+      border-bottom: 1px solid #1e2235;
+      padding: 6px 24px;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      min-height: 34px;
+      flex-wrap: wrap;
+    }
+
+    .bar-label {
+      color: #4b5563;
+      font-size: 10px;
+      text-transform: uppercase;
+      letter-spacing: .08em;
+      white-space: nowrap;
+    }
+
+    /* shared chip style */
+    .chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      background: #1a1d27;
+      border: 1px solid #252a40;
+      border-radius: 5px;
+      padding: 2px 9px;
+      font-size: 12px;
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
+      transition: border-color .15s;
+    }
+    .chip .k { color: #4b5563; }
+    .chip .v { color: #a78bfa; font-weight: 600; }
+    .chip .u { color: #374151; font-size: 10px; }
+
+    /* coordinate chips highlight on hover */
+    .chip.coord.active { border-color: #7c3aed; }
+    .chip.coord.active .v { color: #c4b5fd; }
+
+    /* paper size chips always on, green tint */
+    .chip.size            { border-color: #14532d; }
+    .chip.size .v         { color: #4ade80; }
+    .chip.size.hidden     { display: none; }
+
+    /* vertical rule between coord group and size group */
+    .bar-rule {
+      width: 1px;
+      height: 18px;
+      background: #1f2937;
+      flex-shrink: 0;
+    }
+
+    /* spacer pushes msg to right */
+    .bar-spacer { flex: 1; }
+
+    #msgArea {
+      color: #4b5563;
+      font-size: 11px;
+      text-align: right;
+      white-space: nowrap;
+    }
+    #msgArea.loading { color: #fbbf24; }
+    #msgArea.error   { color: #f87171; }
+    #msgArea.ok      { color: #34d399; }
+
+    .mixed-tag {
+      font-size: 10px;
+      background: #292524;
+      color: #f59e0b;
+      border: 1px solid #78350f;
+      border-radius: 4px;
+      padding: 1px 6px;
+      cursor: default;
+    }
+
+    /* ── Main content ── */
+    main {
+      flex: 1;
+      padding: 28px 24px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+    }
+
+    #pdfPages {
+      display: flex;
+      flex-direction: column;
+      gap: 24px;
+      align-items: center;
+      width: 100%;
+    }
+
+    .page-wrapper {
+      position: relative;
+      display: inline-block;
+      border-radius: 6px;
+      overflow: hidden;
+      box-shadow: 0 4px 32px rgba(0,0,0,.6);
+      cursor: crosshair;
+    }
+
+    .page-wrapper canvas {
+      display: block;
+      max-width: 100%;
+      height: auto;
+    }
+
+    .page-badge {
+      position: absolute;
+      top: 8px;
+      right: 8px;
+      background: rgba(0,0,0,.65);
+      backdrop-filter: blur(4px);
+      color: #cbd5e1;
+      font-size: 11px;
+      border-radius: 5px;
+      padding: 3px 9px;
+      pointer-events: none;
+      border: 1px solid rgba(255,255,255,.08);
+    }
+
+    /* ── Hover tooltip ── */
+    #tooltip {
+      position: fixed;
+      display: none;
+      background: rgba(15, 17, 23, .92);
+      backdrop-filter: blur(8px);
+      border: 1px solid #7c3aed;
+      border-radius: 8px;
+      padding: 7px 13px;
+      font-size: 12px;
+      font-variant-numeric: tabular-nums;
+      color: #e2e8f0;
+      pointer-events: none;
+      z-index: 999;
+      white-space: nowrap;
+      box-shadow: 0 4px 20px rgba(124,58,237,.35);
+    }
+    #tooltip .tt-pg  { color: #a78bfa; font-weight: 700; }
+    #tooltip .tt-k   { color: #94a3b8; }
+    #tooltip .tt-v   { color: #e2e8f0; font-weight: 600; }
+
+    /* ── Hover selection rectangle ── */
+    #hoverRect {
+      position: fixed;
+      width: 290px;
+      height: 260px;
+      border: 2px solid red;
+      background: transparent;
+      pointer-events: none;
+      display: none;
+      z-index: 998;
+      box-sizing: border-box;
+    }
+
+    /* ── Empty state ── */
+    .empty-state {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 12px;
+      padding: 80px 24px;
+      color: #374151;
+      text-align: center;
+    }
+    .empty-state svg { opacity: .3; }
+    .empty-state p   { font-size: 14px; line-height: 1.6; }
+  </style>
+</head>
+<body>
+
+<!-- ════════════════════════════════════════════
+     STICKY TOP: header + info bar scroll together
+     ════════════════════════════════════════════ -->
+<div id="stickyTop">
+
+  <!-- URL / file input -->
+  <header>
+    <h1>📄 PDF Viewer</h1>
+    <div class="input-group">
+      <input id="pdfUrl" type="url"
+             placeholder="Paste a PDF URL and press Load…"
+             value="https://www.w3.org/WAI/WCAG21/wcag21.pdf" />
+      <button id="loadBtn">Load URL</button>
+      <span class="or-divider">or</span>
+      <button id="fileBtn">
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>
+          <polyline points="14 2 14 8 20 8"/>
+        </svg>
+        Open File…
+      </button>
+      <input id="fileInput" type="file" accept="application/pdf" />
+    </div>
+  </header>
+
+  <!-- Info bar: coordinates (left) + paper size (right) -->
+  <div id="infoBar">
+
+    <!-- coordinate group -->
+    <span class="bar-label">Position</span>
+
+    <span class="chip coord" id="chipPage">
+      <span class="k">Page</span><span class="v" id="dispPage">—</span>
+    </span>
+    <span class="chip coord" id="chipX">
+      <span class="k">X</span><span class="v" id="dispX">—</span><span class="u">pt</span>
+    </span>
+    <span class="chip coord" id="chipY">
+      <span class="k">Y</span><span class="v" id="dispY">—</span><span class="u">pt</span>
+    </span>
+
+    <!-- divider -->
+    <div class="bar-rule"></div>
+
+    <!-- paper size group (hidden until PDF loads) -->
+    <span class="bar-label" id="sizeLabel" style="display:none">Paper</span>
+
+    <span class="chip size hidden" id="chipSizeName">
+      <span class="v" id="dispSizeName"></span>
+    </span>
+    <span class="chip size hidden" id="chipSizeOrient">
+      <span class="v" id="dispSizeOrient"></span>
+    </span>
+    <span class="chip size hidden" id="chipSizePt">
+      <span class="v" id="dispSizePt"></span><span class="u">pt</span>
+    </span>
+    <span class="chip size hidden" id="chipSizeMm">
+      <span class="v" id="dispSizeMm"></span><span class="u">mm</span>
+    </span>
+    <span id="mixedTag" style="display:none" class="mixed-tag">Mixed sizes</span>
+
+    <div class="bar-spacer"></div>
+    <span id="msgArea">Load a URL or open a local file above</span>
+  </div>
+
+</div><!-- /#stickyTop -->
+
+<!-- PDF pages -->
+<main>
+  <div id="pdfPages">
+    <div class="empty-state">
+      <svg width="64" height="64" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.2">
+        <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>
+        <polyline points="14 2 14 8 20 8"/>
+        <line x1="16" y1="13" x2="8" y2="13"/>
+        <line x1="16" y1="17" x2="8" y2="17"/>
+        <polyline points="10 9 9 9 8 9"/>
+      </svg>
+      <p>No PDF loaded yet.<br>
+         Paste a URL and press <strong>Load URL</strong>,<br>
+         or click <strong>Open File…</strong> to pick a local PDF.</p>
+    </div>
+  </div>
+</main>
+
+<!-- Hover selection rectangle (560 w × 464 h, bottom-left = cursor) -->
+<div id="hoverRect"></div>
+
+<!-- Hover tooltip -->
+<div id="tooltip">
+  <span class="tt-pg" id="ttPage"></span>&nbsp;
+  <span class="tt-k">X:</span> <span class="tt-v" id="ttX"></span>
+  <span class="tt-k"> pt &nbsp;Y:</span> <span class="tt-v" id="ttY"></span>
+  <span class="tt-k"> pt</span>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+<script>
+  pdfjsLib.GlobalWorkerOptions.workerSrc =
+    'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+
+  const SCALE = 1.6;
+
+  // ── Paper size table (portrait w × h, points, ±3 pt tolerance) ────────────
+  const PT_TOL = 3;
+  const SIZES = [
+    { name:'A0',        w:2384, h:3370 },
+    { name:'A1',        w:1684, h:2384 },
+    { name:'A2',        w:1191, h:1684 },
+    { name:'A3',        w: 842, h:1191 },
+    { name:'A4',        w: 595, h: 842 },
+    { name:'A5',        w: 420, h: 595 },
+    { name:'A6',        w: 298, h: 420 },
+    { name:'Letter',    w: 612, h: 792 },
+    { name:'Legal',     w: 612, h:1008 },
+    { name:'Tabloid',   w: 792, h:1224 },
+    { name:'Executive', w: 522, h: 756 },
+    { name:'Statement', w: 396, h: 612 },
+    { name:'Folio',     w: 612, h: 936 },
+    { name:'B4',        w: 709, h:1001 },
+    { name:'B5',        w: 499, h: 709 },
+    { name:'B6',        w: 354, h: 499 },
+  ];
+
+  function detectSize(wPt, hPt) {
+    const pw = Math.min(wPt, hPt), ph = Math.max(wPt, hPt);
+    const match = SIZES.find(s => Math.abs(s.w-pw)<=PT_TOL && Math.abs(s.h-ph)<=PT_TOL);
+    return {
+      name:    match ? match.name : 'Custom',
+      orient:  wPt <= hPt ? 'Portrait' : 'Landscape',
+      ptLabel: `${Math.round(wPt)} × ${Math.round(hPt)}`,
+      mmLabel: `${(wPt*25.4/72).toFixed(0)} × ${(hPt*25.4/72).toFixed(0)}`,
+    };
+  }
+
+  // ── DOM refs ────────────────────────────────────────────────────────────────
+  const urlInput = document.getElementById('pdfUrl');
+  const loadBtn  = document.getElementById('loadBtn');
+  const fileBtn  = document.getElementById('fileBtn');
+  const fileInput= document.getElementById('fileInput');
+  const pdfPages = document.getElementById('pdfPages');
+  const msgArea  = document.getElementById('msgArea');
+  const tooltip  = document.getElementById('tooltip');
+  const hoverRect = document.getElementById('hoverRect');
+
+  // coord chips
+  const dispPage = document.getElementById('dispPage');
+  const dispX    = document.getElementById('dispX');
+  const dispY    = document.getElementById('dispY');
+  const chipPage = document.getElementById('chipPage');
+  const chipX    = document.getElementById('chipX');
+  const chipY    = document.getElementById('chipY');
+
+  // tooltip
+  const ttPage   = document.getElementById('ttPage');
+  const ttX      = document.getElementById('ttX');
+  const ttY      = document.getElementById('ttY');
+
+  // paper size elements
+  const sizeLabel      = document.getElementById('sizeLabel');
+  const chipSizeName   = document.getElementById('chipSizeName');
+  const chipSizeOrient = document.getElementById('chipSizeOrient');
+  const chipSizePt     = document.getElementById('chipSizePt');
+  const chipSizeMm     = document.getElementById('chipSizeMm');
+  const mixedTag       = document.getElementById('mixedTag');
+  const dispSizeName   = document.getElementById('dispSizeName');
+  const dispSizeOrient = document.getElementById('dispSizeOrient');
+  const dispSizePt     = document.getElementById('dispSizePt');
+  const dispSizeMm     = document.getElementById('dispSizeMm');
+
+  // ── Load from URL ──────────────────────────────────────────────────────────
+  loadBtn.addEventListener('click', loadFromURL);
+  urlInput.addEventListener('keydown', e => { if (e.key==='Enter') loadFromURL(); });
+
+  async function loadFromURL() {
+    const url = urlInput.value.trim();
+    if (!url) return;
+    setBusy(true);
+    hideSizeChips();
+    setMsg('Loading…','loading');
+    pdfPages.innerHTML = '';
+    try {
+      const pdfDoc = await pdfjsLib.getDocument({
+        url, withCredentials: false,
+        cMapUrl: 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/cmaps/',
+        cMapPacked: true,
+      }).promise;
+      await renderAll(pdfDoc);
+    } catch(err) {
+      loadError(err, 'Note: the server must allow cross-origin requests (CORS).');
+    } finally { setBusy(false); }
+  }
+
+  // ── Load from local file ───────────────────────────────────────────────────
+  fileBtn.addEventListener('click', () => fileInput.click());
+  fileInput.addEventListener('change', async () => {
+    const file = fileInput.files[0];
+    if (!file) return;
+    setBusy(true);
+    hideSizeChips();
+    setMsg(`Reading "${file.name}"…`, 'loading');
+    pdfPages.innerHTML = '';
+    try {
+      const buf    = await file.arrayBuffer();
+      const pdfDoc = await pdfjsLib.getDocument({ data: buf }).promise;
+      await renderAll(pdfDoc, file.name);
+    } catch(err) {
+      loadError(err);
+    } finally {
+      setBusy(false);
+      fileInput.value = '';
+    }
+  });
+
+  // ── Render all pages ───────────────────────────────────────────────────────
+  async function renderAll(pdfDoc, label) {
+    const total = pdfDoc.numPages;
+    setMsg(`Rendering ${label || total + ' page' + (total>1?'s':'')}…`, 'loading');
+
+    // Gather page sizes first → show paper chips before any canvas is drawn
+    const pageSizes = [];
+    for (let p = 1; p <= total; p++) {
+      const pg = await pdfDoc.getPage(p);
+      const vp = pg.getViewport({ scale: 1 });
+      pageSizes.push({ w: vp.width, h: vp.height });
+    }
+    showSizeChips(pageSizes);
+
+    // Render canvases
+    for (let p = 1; p <= total; p++) {
+      await renderPage(pdfDoc, p, total);
+    }
+    setMsg(`✓ ${total} page${total>1?'s':''} loaded — hover to inspect coordinates`, 'ok');
+  }
+
+  // ── Render one page ────────────────────────────────────────────────────────
+  async function renderPage(pdfDoc, pageNum, total) {
+    const page     = await pdfDoc.getPage(pageNum);
+    const viewport = page.getViewport({ scale: SCALE });
+
+    const canvas   = document.createElement('canvas');
+    canvas.width   = viewport.width;
+    canvas.height  = viewport.height;
+    await page.render({ canvasContext: canvas.getContext('2d'), viewport }).promise;
+
+    const wrapper  = document.createElement('div');
+    wrapper.className = 'page-wrapper';
+
+    const badge    = document.createElement('div');
+    badge.className   = 'page-badge';
+    badge.textContent = `${pageNum} / ${total}`;
+
+    wrapper.appendChild(canvas);
+    wrapper.appendChild(badge);
+    pdfPages.appendChild(wrapper);
+
+    // Coordinate tracking
+    const pdfH = viewport.height / SCALE;
+    canvas.addEventListener('mousemove', e => {
+      const r  = canvas.getBoundingClientRect();
+      const cx = (e.clientX - r.left) * (canvas.width  / r.width);
+      const cy = (e.clientY - r.top)  * (canvas.height / r.height);
+      const px = (cx / SCALE).toFixed(1);
+      const py = (pdfH - cy / SCALE).toFixed(1);
+
+      dispPage.textContent = pageNum;
+      dispX.textContent    = px;
+      dispY.textContent    = py;
+      [chipPage, chipX, chipY].forEach(c => c.classList.add('active'));
+
+      tooltip.style.cssText = `display:block;left:${e.clientX+18}px;top:${e.clientY-14}px`;
+      ttPage.textContent = `Page ${pageNum}`;
+      ttX.textContent    = px;
+      ttY.textContent    = py;
+
+      // Position rect so its bottom-left corner is at the cursor
+      hoverRect.style.left    = `${e.clientX}px`;
+      hoverRect.style.top     = `${e.clientY - 260}px`;
+      hoverRect.style.display = 'block';
+    });
+    canvas.addEventListener('mouseleave', resetCoords);
+  }
+
+  // ── Paper size chips ───────────────────────────────────────────────────────
+  function showSizeChips(pageSizes) {
+    const infos   = pageSizes.map(({ w, h }) => detectSize(w, h));
+    const first   = infos[0];
+    const allSame = infos.every(i => i.name===first.name && i.orient===first.orient);
+
+    dispSizeName.textContent   = first.name;
+    dispSizeOrient.textContent = first.orient;
+    dispSizePt.textContent     = first.ptLabel;
+    dispSizeMm.textContent     = first.mmLabel;
+
+    sizeLabel.style.display = '';
+    [chipSizeName, chipSizeOrient, chipSizePt, chipSizeMm].forEach(c => c.classList.remove('hidden'));
+
+    if (!allSame) {
+      const unique  = [...new Map(infos.map(i=>[i.name+'|'+i.orient, i])).values()];
+      const summary = unique.map(i=>`${i.name} ${i.orient}`).join(', ');
+      mixedTag.title          = `Pages have different sizes: ${summary}`;
+      mixedTag.style.display  = '';
+    } else {
+      mixedTag.style.display  = 'none';
+    }
+  }
+
+  function hideSizeChips() {
+    sizeLabel.style.display = 'none';
+    [chipSizeName, chipSizeOrient, chipSizePt, chipSizeMm].forEach(c => c.classList.add('hidden'));
+    mixedTag.style.display  = 'none';
+  }
+
+  // ── Helpers ────────────────────────────────────────────────────────────────
+  function resetCoords() {
+    tooltip.style.display   = 'none';
+    hoverRect.style.display = 'none';
+    dispPage.textContent = dispX.textContent = dispY.textContent = '—';
+    [chipPage, chipX, chipY].forEach(c => c.classList.remove('active'));
+  }
+
+  function setBusy(b) { loadBtn.disabled = fileBtn.disabled = b; }
+
+  function loadError(err, extra='') {
+    hideSizeChips();
+    pdfPages.innerHTML = `
+      <div class="empty-state" style="color:#f87171">
+        <p>⚠️ Failed to load PDF</p>
+        <p style="font-size:12px;color:#9ca3af">${esc(err.message)}</p>
+        ${extra?`<p style="font-size:11px;color:#6b7280;margin-top:8px">${esc(extra)}</p>`:''}
+      </div>`;
+    setMsg('Error loading PDF','error');
+  }
+
+  function setMsg(t,c='') { msgArea.textContent=t; msgArea.className=c; }
+  function esc(s) { return s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;'); }
+</script>
+</body>
+</html>
